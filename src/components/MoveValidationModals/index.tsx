@@ -20,10 +20,10 @@ const MoveValidationModals: React.FC = () => {
   }
 
   const handleConfirm = async (): Promise<void> => {
+    hideMoveValidationModal()
     if (moveValidationModal.onConfirm) {
       await moveValidationModal.onConfirm()
     }
-    hideMoveValidationModal()
   }
 
   /** This component renders move validation modals (MoveOutside/Inside/SharedInside)

@@ -27,12 +27,6 @@ import * as folderSorting from '@/modules/views/Folder/sortFiles'
 const mockCreateService = jest.fn()
 const mockGetIntent = jest.fn()
 
-jest.mock('cozy-client', () => ({
-  __esModule: true,
-  ...jest.requireActual('cozy-client'),
-  cancelable: promise => Object.assign(promise, { cancel: jest.fn() })
-}))
-
 jest.mock('cozy-logger', () => {
   const log = Object.assign(jest.fn(), {
     error: jest.fn(),

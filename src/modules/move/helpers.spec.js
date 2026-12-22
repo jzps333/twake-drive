@@ -15,6 +15,7 @@ jest.mock('cozy-client/dist/models/file', () => ({
   move: jest.fn()
 }))
 jest.mock('cozy-stack-client')
+jest.mock('@/lib/logger', () => ({ warn: jest.fn() }))
 
 const getSpy = jest.fn().mockResolvedValue({
   data: { id: 'fakeDoc', _type: 'io.cozy.files' }
@@ -63,7 +64,6 @@ describe('cancelMove', () => {
       trashedFiles: trashedFiles,
       showAlert,
       t,
-      registerCancelable: promise => promise,
       refreshSharing: refreshSpy
     })
   }
@@ -92,6 +92,121 @@ describe('cancelMove', () => {
     expect(restoreSpy).toHaveBeenCalledWith('trashed-2')
     expect(refreshSpy).toHaveBeenCalled()
   })
+})
+
+describe('cancelMove with many entries', () => {
+  beforeEach(() => {
+    showAlert.mockReset()
+    refreshSpy.mockReset()
+    restoreSpy.mockReset()
+  })
+
+  afterEach(() => move.mockReset())
+
+  it('moves everything back, at most 5 at once', async () => {
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      _id: `file-${index}`,
+      dir_id: 'bills'
+    }))
+    let inFlight = 0
+    let maxInFlight = 0
+    move.mockReset().mockImplementation(async () => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve))
+      inFlight--
+    })
+
+    await cancelMove({
+      client: mockClient,
+      entries,
+      trashedFiles: [],
+      showAlert,
+      t
+    })
+
+    expect(move).toHaveBeenCalledTimes(12)
+    expect(maxInFlight).toBe(5)
+  })
+
+  it('reports a failed move once all the others have ended', async () => {
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      _id: `file-${index}`,
+      dir_id: 'bills'
+    }))
+    const finishMoves = []
+    move
+      .mockReset()
+      .mockRejectedValueOnce(new Error('Move unavailable'))
+      .mockImplementation(
+        () => new Promise(resolve => finishMoves.push(resolve))
+      )
+
+    const cancelled = cancelMove({
+      client: mockClient,
+      entries,
+      trashedFiles: ['trashed-1'],
+      showAlert,
+      t,
+      refreshSharing: refreshSpy
+    })
+    await new Promise(resolve => setTimeout(resolve))
+    while (finishMoves.length > 0) {
+      expect(showAlert).not.toHaveBeenCalled()
+      expect(refreshSpy).not.toHaveBeenCalled()
+      finishMoves.shift()()
+      await new Promise(resolve => setTimeout(resolve))
+    }
+    await cancelled
+
+    expect(move).toHaveBeenCalledTimes(12)
+    expect(restoreSpy).not.toHaveBeenCalled()
+    expect(showAlert).toHaveBeenCalledTimes(1)
+    expect(showAlert).toHaveBeenCalledWith({
+      message: 'Move.cancelled_error',
+      severity: 'error'
+    })
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['Move.cancelled', []],
+    ['Move.cancelledWithRestoreErrors', ['trashed-0', 'trashed-7']]
+  ])(
+    'restores at most 5 files at once, then shows %s',
+    async (message, failingIds) => {
+      let inFlight = 0
+      let maxInFlight = 0
+      let inFlightAtAlert
+      restoreSpy.mockImplementation(async id => {
+        inFlight++
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve))
+        inFlight--
+        if (failingIds.includes(id)) throw new Error('Restore unavailable')
+      })
+      showAlert.mockImplementation(() => {
+        inFlightAtAlert = inFlight
+      })
+
+      await cancelMove({
+        client: mockClient,
+        entries: [],
+        trashedFiles: Array.from({ length: 12 }, (_, i) => `trashed-${i}`),
+        showAlert,
+        t,
+        refreshSharing: refreshSpy
+      })
+
+      expect(restoreSpy).toHaveBeenCalledTimes(12)
+      expect(maxInFlight).toBe(5)
+      expect(inFlightAtAlert).toBe(0)
+      expect(showAlert).toHaveBeenCalledTimes(1)
+      expect(showAlert).toHaveBeenCalledWith(
+        expect.objectContaining({ message })
+      )
+    }
+  )
 })
 
 describe('computeNextcloudMoveDirections', () => {

@@ -5,6 +5,7 @@ import ActionsMenuItem from 'cozy-ui/transpiled/react/ActionsMenu/ActionsMenuIte
 import ListItemIcon from 'cozy-ui/transpiled/react/ListItemIcon'
 import ListItemText from 'cozy-ui/transpiled/react/ListItemText'
 
+import { startMoves } from '@/modules/move/startMoves'
 import { isSharedDriveDoc } from '@/modules/shareddrives/helpers'
 
 // Only for sharing tabs
@@ -33,9 +34,10 @@ export const leaveSharedDrive = ({
     action: async docs => {
       const sharedDriveId = docs[0].driveId
 
-      await client
-        .collection('io.cozy.sharings')
-        .revokeSelf({ _id: sharedDriveId })
+      const [leaving] = startMoves([sharedDriveId], _id =>
+        client.collection('io.cozy.sharings').revokeSelf({ _id })
+      )
+      await leaving
 
       showAlert({
         message: t('Files.share.revokeSelf.success'),

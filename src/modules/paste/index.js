@@ -13,6 +13,7 @@ import { DOCTYPE_FILES } from '@/lib/doctypes'
 import logger from '@/lib/logger'
 import { joinPath } from '@/lib/path'
 import { hasOneOfEntriesShared } from '@/modules/move/helpers'
+import { startMoves } from '@/modules/move/startMoves'
 import { computeNextcloudFolderQueryId } from '@/modules/nextcloud/helpers'
 import { buildFolderByPathQuery, buildSharedDriveIdQuery } from '@/queries'
 
@@ -368,10 +369,13 @@ const createMoveWithConfirmation = (
     const executeConfirmedMove = async () => {
       isConfirmed = true
       try {
-        const result = await executeMove(client, file, targetFolder, {
-          force: true,
-          findOwnedDrive
-        })
+        const [moving] = startMoves([file], () =>
+          executeMove(client, file, targetFolder, {
+            force: true,
+            findOwnedDrive
+          })
+        )
+        const result = await moving
         resolve(result)
       } catch (error) {
         reject(error)
@@ -588,11 +592,11 @@ const handleMoveWithValidation = async (
     }
   }
 
-  await handleFileRename(client, file)
-
-  const result = await executeMove(client, file, targetFolder, {
-    findOwnedDrive
+  const [moving] = startMoves([file], async () => {
+    await handleFileRename(client, file)
+    return executeMove(client, file, targetFolder, { findOwnedDrive })
   })
+  const result = await moving
 
   handleNextcloudRefresh(client, file, targetFolder)
 

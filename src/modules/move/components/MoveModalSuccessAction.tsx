@@ -9,7 +9,6 @@ import { useI18n } from 'twake-i18n'
 import { OpenFolderButton } from '@/components/Button/OpenFolderButton'
 import { File, FolderPickerEntry } from '@/components/FolderPicker/types'
 import { cancelMove } from '@/modules/move/helpers'
-import { useCancelable } from '@/modules/move/hooks/useCancelable'
 
 interface MoveModalSuccessActionProps {
   folder: File
@@ -30,7 +29,6 @@ const MoveModalSuccessAction: React.FC<MoveModalSuccessActionProps> = ({
 }) => {
   const { t } = useI18n()
   const client = useClient()
-  const { registerCancelable } = useCancelable()
   const [isCancelling, setCancelling] = useState(false)
   const { showAlert } = useAlert()
 
@@ -40,7 +38,6 @@ const MoveModalSuccessAction: React.FC<MoveModalSuccessActionProps> = ({
       entries,
       trashedFiles,
       client,
-      registerCancelable,
       showAlert,
       t,
       refreshSharing

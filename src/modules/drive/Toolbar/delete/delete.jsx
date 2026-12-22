@@ -9,10 +9,11 @@ import { showModal } from '@/lib/react-cozy-helpers'
 const EnhancedDeleteConfirm = ({ folder, ...rest }) => {
   const navigate = useNavigate()
 
-  const navigateToParentFolder = useCallback(
-    () => navigate(`/folder/${folder.dir_id}`),
-    [navigate, folder]
-  )
+  const navigateToParentFolder = useCallback(() => {
+    // The user can leave the folder while its trash request waits behind moves.
+    if (!window.location.hash.includes(folder._id)) return
+    navigate(`/folder/${folder.dir_id}`)
+  }, [navigate, folder])
 
   return (
     <DeleteConfirm

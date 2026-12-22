@@ -37,7 +37,6 @@ jest.mock('cozy-client/dist/models/file', () => ({
 
 jest.mock('cozy-client', () => ({
   ...jest.requireActual('cozy-client'),
-  cancelable: promise => Object.assign(promise, { cancel: jest.fn() }),
   useQuery: jest.fn()
 }))
 

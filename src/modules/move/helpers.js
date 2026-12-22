@@ -5,6 +5,7 @@ import { NEXTCLOUD_FILE_ID, ROOT_DIR_ID } from '@/constants/config'
 import { DOCTYPE_FILES } from '@/lib/doctypes'
 import logger from '@/lib/logger'
 import { getParentPath, joinPath } from '@/lib/path'
+import { startMoves } from '@/modules/move/startMoves'
 import { isNextcloudFile } from '@/modules/nextcloud/helpers'
 
 export function getItemId(item) {
@@ -170,35 +171,29 @@ export function getInitialFolderId(currentFolder, entries) {
  * @param {object} client - The CozyClient instance
  * @param {import('cozy-client/types').IOCozyFile[]} entries - List of files moved
  * @param {import('cozy-client/types').IOCozyFile[]} trashedFiles - List of ids for files moved to the trash
- * @param {Function} registerCancelable - Function to register the promise
  * @param {Functione} refreshSharing - Function refresh sharing state
  */
 export const cancelMove = async ({
   client,
   entries,
   trashedFiles,
-  registerCancelable,
   showAlert,
   t,
   refreshSharing
 }) => {
   try {
-    await Promise.all(
-      entries.map(entry =>
-        registerCancelable(move(client, entry, { _id: entry.dir_id }))
-      )
+    const results = await Promise.allSettled(
+      startMoves(entries, entry => move(client, entry, { _id: entry.dir_id }))
     )
+    const failure = results.find(({ status }) => status === 'rejected')
+    if (failure) throw failure.reason
     const fileCollection = client.collection(DOCTYPE_FILES)
-    let restoreErrorsCount = 0
-    await Promise.all(
-      trashedFiles.map(id => {
-        try {
-          registerCancelable(fileCollection.restore(id))
-        } catch {
-          restoreErrorsCount++
-        }
-      })
+    const restoreResults = await Promise.allSettled(
+      startMoves(trashedFiles, id => fileCollection.restore(id))
     )
+    const restoreErrorsCount = restoreResults.filter(
+      ({ status }) => status === 'rejected'
+    ).length
     if (restoreErrorsCount) {
       showAlert({
         message: t('Move.cancelledWithRestoreErrors', {

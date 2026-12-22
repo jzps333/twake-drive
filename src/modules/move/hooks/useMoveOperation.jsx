@@ -1,11 +1,10 @@
 import React, { useRef, useState } from 'react'
+import { useGetIsMounted } from 'rooks'
 
 import { useClient } from 'cozy-client'
 import { useSharingContext } from 'cozy-sharing'
 import { useAlert } from 'cozy-ui/transpiled/react/providers/Alert'
 import { useI18n } from 'twake-i18n'
-
-import { useCancelable } from './useCancelable'
 
 import logger from '@/lib/logger'
 import { joinPath, getParentPath } from '@/lib/path'
@@ -16,6 +15,7 @@ import {
   computeNextcloudMoveDirections,
   hasOneOfEntriesShared
 } from '@/modules/move/helpers'
+import { startMoves } from '@/modules/move/startMoves'
 import { computeNextcloudFolderQueryId } from '@/modules/nextcloud/helpers'
 import { executeMove, makeOwnedDriveLookup } from '@/modules/paste'
 
@@ -143,7 +143,7 @@ export function useMoveOperation({
     revokeAllRecipients,
     byDocId
   } = useSharingContext()
-  const { registerCancelable } = useCancelable()
+  const getIsMounted = useGetIsMounted()
   const { t } = useI18n()
   const { showAlert } = useAlert()
 
@@ -221,16 +221,14 @@ export function useMoveOperation({
     const pendingByName = new Map()
     const moveSources = []
     const results = await Promise.allSettled(
-      remainingEntries.map((entry, index) => {
+      startMoves(remainingEntries, (entry, index) => {
         const previous = onComplete ? pendingByName.get(entry.name) : null
         const moveEntry = async () => {
           // Same-name replacements must observe the preceding mutation's result.
           if (previous) await Promise.allSettled([previous])
           const source = await findOwnedDrive(entry, entry.path)
           moveSources[index] = source
-          return registerCancelable(
-            executeMove(client, source, moveDestination, { force })
-          )
+          return executeMove(client, source, moveDestination, { force })
         }
         const promise = moveEntry()
         pendingByName.set(entry.name, promise)
@@ -260,13 +258,12 @@ export function useMoveOperation({
   }
 
   const completeMove = async (folder, movedEntries, trashedFiles, results) => {
-    if (onComplete) {
-      await onComplete(folder, results)
-    } else {
-      onSuccess(folder, movedEntries, trashedFiles)
-      if (onMovingSuccess) onMovingSuccess()
-      else onClose()
-    }
+    if (!onComplete) onSuccess(folder, movedEntries, trashedFiles)
+    // The moves go on after the user leaves: nothing is left to close by then.
+    if (!getIsMounted()) return
+    if (onComplete) await onComplete(folder, results)
+    else if (onMovingSuccess) onMovingSuccess()
+    else onClose()
   }
 
   const moveEntries = async (

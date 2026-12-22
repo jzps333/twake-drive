@@ -1,5 +1,7 @@
 import { leaveSharedDrive } from './leaveSharedDrive'
 
+import { startMoves } from '@/modules/move/startMoves'
+
 describe('leaveSharedDrive', () => {
   const t = key => key
   const client = {
@@ -54,6 +56,27 @@ describe('leaveSharedDrive', () => {
         message: 'Files.share.revokeSelf.success',
         severity: 'success'
       })
+    })
+
+    it('leaves the drive only after the moves already waiting', async () => {
+      const revokeSelf = jest.fn().mockResolvedValue()
+      client.collection.mockReturnValueOnce({ revokeSelf })
+      const finishMoves = []
+      const moves = startMoves(
+        [1, 2, 3, 4, 5],
+        () => new Promise(resolve => finishMoves.push(resolve))
+      )
+
+      const leaving = makeAction().action([
+        { _id: 'folder-id', driveId: 'drive-id' }
+      ])
+      await new Promise(resolve => setTimeout(resolve))
+      const leftTooEarly = revokeSelf.mock.calls.length > 0
+      finishMoves.forEach(finish => finish())
+      await Promise.all([...moves, leaving])
+
+      expect(leftTooEarly).toBe(false)
+      expect(revokeSelf).toHaveBeenCalledTimes(1)
     })
   })
 })

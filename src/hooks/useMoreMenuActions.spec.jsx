@@ -6,8 +6,14 @@ import { createMockClient } from 'cozy-client'
 import { useMoreMenuActions } from './useMoreMenuActions'
 import AppLike from 'test/components/AppLike'
 
+const mockNavigate = jest.fn()
+
 jest.mock('cozy-intent', () => ({
   useWebviewIntent: jest.fn()
+}))
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useNavigate: () => mockNavigate
 }))
 
 const file = {
@@ -21,7 +27,11 @@ const file = {
   driveId: 'drive-1'
 }
 
-const setup = async ({ hasWriteAccess, viewedFile = file }) => {
+const setup = async ({
+  hasWriteAccess,
+  viewedFile = file,
+  pushModal = jest.fn()
+}) => {
   const client = createMockClient({})
   const hasWriteAccessMock = jest.fn().mockReturnValue(hasWriteAccess)
   const sharingContextValue = {
@@ -33,7 +43,11 @@ const setup = async ({ hasWriteAccess, viewedFile = file }) => {
   }
 
   const wrapper = ({ children }) => (
-    <AppLike client={client} sharingContextValue={sharingContextValue}>
+    <AppLike
+      client={client}
+      sharingContextValue={sharingContextValue}
+      modalContextValue={{ pushModal, popModal: jest.fn(), modalStack: [] }}
+    >
       {children}
     </AppLike>
   )
@@ -52,6 +66,10 @@ const findAction = (actions, name) =>
 const namesOf = actions => actions.map(action => Object.keys(action)[0])
 
 describe('useMoreMenuActions', () => {
+  afterEach(() => {
+    window.location.hash = ''
+  })
+
   it('does not display duplicateTo without write access to the folder', async () => {
     const { result, hasWriteAccessMock } = await setup({
       hasWriteAccess: false
@@ -69,6 +87,25 @@ describe('useMoreMenuActions', () => {
 
     const duplicateTo = findAction(result.current, 'duplicateTo')
     expect(duplicateTo.displayCondition([file])).toBe(true)
+  })
+
+  it.each([
+    ['closes the viewer', '#/folder/folder-1/file/file-1', [['..']]],
+    ['stays where the user went', '#/folder/folder-2', []]
+  ])('%s once the file is in the Bin', async (_, lastHash, navigations) => {
+    window.location.hash = '#/folder/folder-1/file/file-1'
+    const pushModal = jest.fn()
+    const { result } = await setup({ hasWriteAccess: true, pushModal })
+    findAction(result.current, 'trash').action([file])
+    const { afterConfirmation } = pushModal.mock.calls[0][0].props
+
+    await act(async () => {
+      window.location.hash = lastHash
+    })
+    mockNavigate.mockReset()
+    afterConfirmation()
+
+    expect(mockNavigate.mock.calls).toEqual(navigations)
   })
 
   it('leaves only the Bin for an infected file', async () => {

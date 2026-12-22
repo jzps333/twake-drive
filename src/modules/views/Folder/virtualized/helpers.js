@@ -1,4 +1,5 @@
 import logger from '@/lib/logger'
+import { startMoves } from '@/modules/move/startMoves'
 import { executeMove, makeOwnedDriveLookup } from '@/modules/paste'
 
 export const makeRows = ({ queryResults, IsAddingFolder, syncingFakeFile }) => {
@@ -20,7 +21,6 @@ export const onDrop =
     client,
     showAlert,
     selectAll,
-    registerCancelable,
     fetchLoadedSharingContext,
     t,
     refreshFolderContent
@@ -40,27 +40,42 @@ export const onDrop =
     try {
       const sharingContext = await fetchLoadedSharingContext()
       const findOwnedDrive = makeOwnedDriveLookup(client, sharingContext)
-      await Promise.all(
-        draggedItems.map(async draggedItem => {
+      const results = await Promise.allSettled(
+        startMoves(draggedItems, async draggedItem => {
           const force =
             Array.isArray(sharingContext?.sharedPaths) &&
             !sharingContext.sharedPaths.includes(itemHovered.path)
-          await registerCancelable(
-            executeMove(client, draggedItem, itemHovered, {
-              force,
-              findOwnedDrive
-            })
-          )
+          await executeMove(client, draggedItem, itemHovered, {
+            force,
+            findOwnedDrive
+          })
         })
       )
-      showAlert({
-        severity: 'success',
-        message: t('Move.success', {
-          subject: draggedItems[0].name,
-          target: itemHovered.name,
-          smart_count: draggedItems.length
+      const failures = results.filter(({ status }) => status === 'rejected')
+      const successCount = draggedItems.length - failures.length
+      if (successCount === 0) throw failures[0].reason
+
+      if (failures.length > 0) {
+        failures.forEach(({ reason }) =>
+          logger.warn(`Error while dragging files:`, reason)
+        )
+        showAlert({
+          severity: 'error',
+          message: t('Move.partialError', {
+            successCount,
+            failureCount: failures.length
+          })
         })
-      })
+      } else {
+        showAlert({
+          severity: 'success',
+          message: t('Move.success', {
+            subject: draggedItems[0].name,
+            target: itemHovered.name,
+            smart_count: draggedItems.length
+          })
+        })
+      }
       if (refreshFolderContent) {
         refreshFolderContent()
       }

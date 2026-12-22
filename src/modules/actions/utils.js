@@ -2,6 +2,7 @@ import { isDirectory } from 'cozy-client/dist/models/file'
 import { receiveQueryResult } from 'cozy-client/dist/store'
 
 import { DOCTYPE_FILES } from '@/lib/doctypes'
+import { startMoves } from '@/modules/move/startMoves'
 
 const downloadFileError = error => {
   switch (error.status) {
@@ -80,9 +81,12 @@ export const trashFiles = async (client, files, { showAlert, t, driveId }) => {
       // TODO we should not go through a FileCollection to destroy the file, but
       // only do client.destroy(), I do not know what it did not update the internal
       // store correctly when I tried
-      const { data: updatedFile } = await client
-        .collection(DOCTYPE_FILES, { driveId: file.driveId ?? driveId })
-        .destroy(file)
+      const [trashing] = startMoves([file], () =>
+        client
+          .collection(DOCTYPE_FILES, { driveId: file.driveId ?? driveId })
+          .destroy(file)
+      )
+      const { data: updatedFile } = await trashing
       client.store.dispatch(
         receiveQueryResult(null, {
           data: updatedFile

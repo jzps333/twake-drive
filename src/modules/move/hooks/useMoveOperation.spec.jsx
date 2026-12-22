@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React, { useState } from 'react'
 
 import CozyClient, { CozyProvider } from 'cozy-client'
@@ -19,12 +19,6 @@ jest.mock('@/modules/move/MoveInsideSharedFolderModal', () => ({
     <button onClick={onConfirm}>Confirm entering the share</button>
   )
 }))
-jest.mock('cozy-client', () => ({
-  __esModule: true,
-  ...jest.requireActual('cozy-client'),
-  // The installed wrapper leaves an unhandled rejection on its .then branch.
-  cancelable: promise => Object.assign(promise, { cancel: jest.fn() })
-}))
 
 const destination = {
   _id: 'destination',
@@ -42,15 +36,35 @@ const sources = ['first', 'second'].map(id => ({
   path: `/Source/${id}.txt`
 }))
 
-function MoveOperationView({ entries, target }) {
+function Page({ children }) {
+  const [left, setLeft] = useState(false)
+  return (
+    <>
+      <button onClick={() => setLeft(true)}>Leave the page</button>
+      {left ? null : children}
+    </>
+  )
+}
+
+function MoveOperationView({
+  entries,
+  target,
+  onMovingSuccess,
+  onComplete,
+  onSuccess
+}) {
   const [closed, setClosed] = useState(false)
   const [success, setSuccess] = useState(null)
   const operation = useMoveOperation({
     entries,
     currentFolder: { _id: 'source' },
+    onMovingSuccess,
+    onComplete,
     onClose: () => setClosed(true),
-    onSuccess: (folder, movedEntries, trashedFiles) =>
+    onSuccess: (folder, movedEntries, trashedFiles) => {
+      onSuccess?.(folder, movedEntries)
       setSuccess({ folder, movedEntries, trashedFiles })
+    }
   })
 
   return (
@@ -101,7 +115,11 @@ function setup({
   failedIds = new Set(),
   conflict = null,
   ownedDrive = null,
-  target = destination
+  target = destination,
+  waitForStack = async () => {},
+  onMovingSuccess,
+  onComplete,
+  onSuccess
 } = {}) {
   const documents = new Map(entries.map(item => [item._id, { ...item }]))
   if (conflict) documents.set(conflict._id, { ...conflict })
@@ -112,6 +130,7 @@ function setup({
   const nextcloudMoves = []
   const collection = {
     updateFileMetadata: async (id, attributes) => {
+      await waitForStack(id)
       if (failedIds.has(id)) throw new Error('Move unavailable')
       const file = documents.get(id)
       const targetPath =
@@ -189,7 +208,15 @@ function setup({
       <TestI18n>
         <SharingContext.Provider value={sharingContext}>
           <AlertProvider>
-            <MoveOperationView entries={entries} target={target} />
+            <Page>
+              <MoveOperationView
+                entries={entries}
+                target={target}
+                onMovingSuccess={onMovingSuccess}
+                onComplete={onComplete}
+                onSuccess={onSuccess}
+              />
+            </Page>
           </AlertProvider>
         </SharingContext.Provider>
       </TestI18n>
@@ -363,6 +390,123 @@ describe('useMoveOperation', () => {
       'second'
     ])
     expect(documents.get('second').dir_id).toBe('destination')
+  })
+
+  describe('with many files', () => {
+    const files = Array.from({ length: 12 }, (_, index) => ({
+      ...sources[0],
+      _id: `file-${index}`,
+      id: `file-${index}`,
+      name: `file-${index}.txt`,
+      path: `/Source/file-${index}.txt`
+    }))
+
+    it('sends at most 5 moves at once and retries only the failed ones', async () => {
+      const sent = []
+      let inFlight = 0
+      let maxInFlight = 0
+      const { documents, failedIds } = setup({
+        entries: files,
+        failedIds: new Set(['file-2', 'file-9']),
+        waitForStack: async id => {
+          sent.push(id)
+          inFlight++
+          maxInFlight = Math.max(maxInFlight, inFlight)
+          await new Promise(resolve => setTimeout(resolve))
+          inFlight--
+        }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+
+      await screen.findByText('Moved: 10. Failed: 2.')
+      expect(
+        screen.getByText('Pending: file-2.txt, file-9.txt')
+      ).toBeInTheDocument()
+      expect(sent).toEqual(files.map(({ _id }) => _id))
+      expect(maxInFlight).toBe(5)
+
+      sent.length = 0
+      failedIds.clear()
+      fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+
+      await screen.findByText('Closed')
+      expect(sent).toEqual(['file-2', 'file-9'])
+      files.forEach(({ _id }) =>
+        expect(documents.get(_id).dir_id).toBe('destination')
+      )
+    })
+
+    it('moves files of the same name one after the other for an intent', async () => {
+      const onComplete = jest.fn()
+      const entries = files.map((file, index) =>
+        index < 8 ? { ...file, name: 'same.txt' } : file
+      )
+      setup({ entries, onComplete })
+      fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+
+      await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1))
+      const results = onComplete.mock.calls[0][1]
+      expect(results.map(({ source }) => source._id)).toEqual(
+        files.map(({ _id }) => _id)
+      )
+      expect(results.map(({ deleted }) => deleted)).toEqual([
+        null,
+        ...files.slice(0, 7).map(({ _id }) => _id),
+        ...Array(4).fill(null)
+      ])
+    })
+
+    it.each([
+      [
+        'the success',
+        {
+          failedIds: new Set(),
+          message: null,
+          successes: [[destination, files]]
+        }
+      ],
+      [
+        'the failures',
+        {
+          failedIds: new Set(['file-9']),
+          message: 'Moved: 11. Failed: 1.',
+          successes: []
+        }
+      ]
+    ])(
+      'goes on after the user leaves and reports %s',
+      async (_, { failedIds, message, successes }) => {
+        const finishMoves = []
+        const onMovingSuccess = jest.fn()
+        const onSuccess = jest.fn()
+        const { documents } = setup({
+          entries: files,
+          failedIds,
+          onMovingSuccess,
+          onSuccess,
+          waitForStack: () => new Promise(resolve => finishMoves.push(resolve))
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+        await waitFor(() => expect(finishMoves).toHaveLength(5))
+        fireEvent.click(screen.getByRole('button', { name: 'Leave the page' }))
+
+        await act(async () => {
+          while (finishMoves.length > 0) {
+            finishMoves.shift()()
+            await new Promise(resolve => setTimeout(resolve))
+          }
+        })
+
+        const notMoved = files.filter(
+          ({ _id }) => documents.get(_id).dir_id !== 'destination'
+        )
+        expect(notMoved.map(({ _id }) => _id)).toEqual([...failedIds])
+        expect(screen.queryByRole('alert')?.textContent ?? null).toBe(message)
+        expect(onSuccess.mock.calls).toMatchObject(successes)
+        expect(onSuccess).toHaveBeenCalledTimes(successes.length)
+        expect(onMovingSuccess).not.toHaveBeenCalled()
+      }
+    )
   })
 
   describe('with Nextcloud', () => {

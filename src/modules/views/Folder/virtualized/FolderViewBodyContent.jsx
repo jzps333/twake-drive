@@ -13,7 +13,6 @@ import { useShiftSelection } from '@/hooks/useShiftSelection'
 import { useFetchLoadedSharingContext } from '@/lib/LoadedSharingContext'
 import { useViewSwitcherContext } from '@/lib/ViewSwitcherContext'
 import { isTypingNewFolderName } from '@/modules/filelist/duck'
-import { useCancelable } from '@/modules/move/hooks/useCancelable'
 import RectangularSelection from '@/modules/selection/RectangularSelection'
 import SelectionBar from '@/modules/selection/SelectionBar'
 import { useSelectionContext } from '@/modules/selection/SelectionProvider'
@@ -52,7 +51,6 @@ const FolderViewBodyContent = ({
 
   const { selectAll, selectedItems } = useSelectionContext()
   const fetchLoadedSharingContext = useFetchLoadedSharingContext()
-  const { registerCancelable } = useCancelable()
   const { showAlert } = useAlert()
   const { viewType } = useViewSwitcherContext()
   const { t } = useI18n()
@@ -96,7 +94,6 @@ const FolderViewBodyContent = ({
         client,
         showAlert,
         selectAll,
-        registerCancelable,
         fetchLoadedSharingContext,
         t,
         refreshFolderContent
@@ -107,7 +104,6 @@ const FolderViewBodyContent = ({
       client,
       showAlert,
       selectAll,
-      registerCancelable,
       fetchLoadedSharingContext,
       t,
       refreshFolderContent

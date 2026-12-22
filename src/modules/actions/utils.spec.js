@@ -5,6 +5,7 @@ import { trashFiles, downloadFiles, restoreFiles } from './utils'
 import { generateFile } from 'test/generate'
 
 import { TRASH_DIR_ID } from '@/constants/config'
+import { startMoves } from '@/modules/move/startMoves'
 
 jest.mock('modules/navigation/AppRoute', () => ({
   routes: []
@@ -86,6 +87,33 @@ describe('trashFiles', () => {
     expect(client.collection).toHaveBeenCalledWith('io.cozy.files', {
       driveId: 'drive-2'
     })
+  })
+
+  it('trashes a file only after the moves already waiting', async () => {
+    const { client, file } = setup()
+    const destroy = jest.fn().mockResolvedValue({ data: file })
+    client.collection = jest.fn(() => ({
+      destroy,
+      revokeSharingLink: jest.fn()
+    }))
+    const finishMoves = []
+    const waitingMoves = startMoves(
+      [1, 2, 3, 4, 5, 6],
+      () => new Promise(resolve => finishMoves.push(resolve))
+    )
+
+    const trashing = trashFiles(client, [file], { showAlert, t })
+    await new Promise(resolve => setTimeout(resolve))
+    const trashedTooEarly = destroy.mock.calls.length > 0
+    finishMoves[0]()
+    await new Promise(resolve => setTimeout(resolve))
+    const startedMoves = finishMoves.length
+
+    finishMoves.forEach(finish => finish())
+    await Promise.all([...waitingMoves, trashing])
+    expect(trashedTooEarly).toBe(false)
+    expect(startedMoves).toBe(6)
+    expect(destroy).toHaveBeenCalledTimes(1)
   })
 })
 

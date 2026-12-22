@@ -79,7 +79,10 @@ export const useMoreMenuActions = (
       lang,
       pushModal,
       popModal,
-      refresh: () => navigate('..'),
+      refresh: () => {
+        // The user can close the viewer while the trash request waits behind moves.
+        if (window.location.hash.includes(location.pathname)) navigate('..')
+      },
       navigate,
       hasWriteAccess: canWriteToCurrentFolder,
       shouldHideIfSharedDriveRecipient,

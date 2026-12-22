@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react'
+import React, { useCallback } from 'react'
 
 import { Icon, Forbidden, Restore } from '@linagora/twake-icons'
 import { useClient } from 'cozy-client'
@@ -13,6 +13,7 @@ import { useAlert } from 'cozy-ui/transpiled/react/providers/Alert'
 import { useI18n } from 'twake-i18n'
 
 import { getEntriesTypeTranslated } from '@/lib/entries'
+import { startMoves } from '@/modules/move/startMoves'
 import { computeNextcloudFolderQueryId } from '@/modules/nextcloud/helpers'
 
 const NextcloudDeleteConfirm = ({ files, onClose }) => {
@@ -20,14 +21,14 @@ const NextcloudDeleteConfirm = ({ files, onClose }) => {
   const client = useClient()
   const { showAlert } = useAlert()
 
-  const [isBusy, setBusy] = useState(false)
-
   const onDelete = useCallback(async () => {
+    showAlert({ message: t('alert.trash_file_processing'), severity: 'info' })
+    onClose()
     try {
-      setBusy(true)
-      await client
-        .collection('io.cozy.remote.nextcloud.files')
-        .destroyAll(files)
+      const [trashing] = startMoves([files], () =>
+        client.collection('io.cozy.remote.nextcloud.files').destroyAll(files)
+      )
+      await trashing
       client.resetQuery(
         computeNextcloudFolderQueryId({
           sourceAccount: files[0].cozyMetadata.sourceAccount,
@@ -45,9 +46,6 @@ const NextcloudDeleteConfirm = ({ files, onClose }) => {
         message: t('NextcloudDeleteConfirm.error'),
         severity: 'error'
       })
-    } finally {
-      onClose()
-      setBusy(false)
     }
   }, [client, files, onClose, showAlert, t])
 
@@ -89,7 +87,6 @@ const NextcloudDeleteConfirm = ({ files, onClose }) => {
             label={t('NextcloudDeleteConfirm.cancel')}
           />
           <Buttons
-            busy={isBusy}
             color="error"
             label={t('NextcloudDeleteConfirm.delete')}
             onClick={onDelete}

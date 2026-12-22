@@ -1,3 +1,4 @@
+import { startMoves } from '../move/startMoves'
 import {
   executeCopy,
   executeMove,
@@ -474,6 +475,85 @@ describe('handlePasteOperation', () => {
 
       expect(result.success).toBe(isConfirmed)
       expect(moveRelateToSharedDrive).toHaveBeenCalledTimes(isConfirmed ? 1 : 0)
+    })
+
+    it.each([
+      ['a move', undefined],
+      [
+        'a confirmed move',
+        (_type, _file, _folder, onConfirm) => {
+          onConfirm()
+        }
+      ]
+    ])(
+      'starts %s after those already waiting',
+      async (_, showMoveValidationModal) => {
+        const finishMoves = []
+        const waitingMoves = startMoves(
+          [1, 2, 3, 4, 5, 6],
+          () => new Promise(resolve => finishMoves.push(resolve))
+        )
+        mockOptions.showMoveValidationModal = showMoveValidationModal
+
+        const pasted = cut(
+          [{ ...mockFiles[0], path: '/Drive/test1.txt' }],
+          { ...mockTargetFolder, path: '/Target' },
+          setupOwnedDrive([driveRoot.path])
+        )
+        await new Promise(resolve => setTimeout(resolve))
+        finishMoves[0]()
+        await new Promise(resolve => setTimeout(resolve))
+        const startedWaitingMoves = finishMoves.length
+        const pastedTooEarly = moveRelateToSharedDrive.mock.calls.length > 0
+
+        finishMoves.forEach(finish => finish())
+        await Promise.all(waitingMoves)
+        expect(await pasted).toMatchObject([{ success: true }])
+        expect(startedWaitingMoves).toBe(6)
+        expect(pastedTooEarly).toBe(false)
+        expect(moveRelateToSharedDrive).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it('renames a file only when its move starts', async () => {
+      const steps = []
+      const finishMoves = []
+      const waitingMoves = startMoves(
+        [1, 2, 3, 4, 5],
+        () => new Promise(resolve => finishMoves.push(resolve))
+      )
+      mockClient.collection.mockReturnValue({
+        update: async ({ name }) => {
+          steps.push(`rename to ${name}`)
+        }
+      })
+      move.mockImplementation(async () => {
+        steps.push('move')
+        return { data: { _id: 'moved-file' } }
+      })
+
+      const pasted = cut(
+        [
+          {
+            ...mockFiles[0],
+            needsRename: true,
+            uniqueName: 'test1 (1).txt',
+            _rev: 'rev1'
+          }
+        ],
+        mockTargetFolder,
+        {}
+      )
+      await new Promise(resolve => setTimeout(resolve))
+      steps.push('earlier moves end')
+      finishMoves.forEach(finish => finish())
+      await Promise.all([...waitingMoves, pasted])
+
+      expect(steps).toEqual([
+        'earlier moves end',
+        'rename to test1 (1).txt',
+        'move'
+      ])
     })
 
     it('moves none of the files when the confirmation is cancelled', async () => {
